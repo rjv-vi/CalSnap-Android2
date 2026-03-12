@@ -1,0 +1,81 @@
+name: Build APK
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      # ── 1. Checkout Android-проект ───────────────────────────────────────
+      - name: Checkout Android repo
+        uses: actions/checkout@v4
+
+      # ── 2. Клонировать CalSnap (web-файлы) ───────────────────────────────
+      - name: Checkout CalSnap web files
+        uses: actions/checkout@v4
+        with:
+          repository: rjv-vi/CalSnap
+          path: calsnap-web
+
+      # ── 3. Копировать web-файлы в assets ─────────────────────────────────
+      - name: Copy web assets
+        run: |
+          ASSETS=app/src/main/assets
+          mkdir -p $ASSETS
+          cp calsnap-web/index.html  $ASSETS/
+          cp calsnap-web/sw.js       $ASSETS/
+          cp calsnap-web/widget.html $ASSETS/
+          cp calsnap-web/manifest.json $ASSETS/
+          cp -r calsnap-web/icons  $ASSETS/
+          cp -r calsnap-web/sounds $ASSETS/
+          echo "Assets copied:"
+          find $ASSETS -type f | sort
+
+      # ── 4. Java 17 ───────────────────────────────────────────────────────
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+          cache: gradle
+
+      # ── 5. Gradle wrapper ────────────────────────────────────────────────
+      - name: Make gradlew executable
+        run: chmod +x ./gradlew
+
+      # ── 6. Decode keystore ───────────────────────────────────────────────
+      - name: Decode Keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: echo "$KEYSTORE_BASE64" | base64 --decode > app/keystore.jks
+
+      # ── 7. Build Release APK ─────────────────────────────────────────────
+      - name: Build Release APK
+        env:
+          KEYSTORE_PATH: keystore.jks
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_ALIAS:      ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD:   ${{ secrets.KEY_PASSWORD }}
+        run: ./gradlew assembleRelease
+
+      # ── 8. Upload APK ────────────────────────────────────────────────────
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: CalSnap-release
+          path: app/build/outputs/apk/release/app-release.apk
+          retention-days: 30
+
+      # ── 9. GitHub Release при теге vX.X ──────────────────────────────────
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: app/build/outputs/apk/release/app-release.apk
+          name: CalSnap ${{ github.ref_name }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
